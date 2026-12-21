@@ -1,0 +1,16 @@
+.build/
+.DS_Store
+Local.swift
+*.app
+*.zip
+
+.env*
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+Profiles/
+.auth/
+**/auth.json
+**/.credentials.json

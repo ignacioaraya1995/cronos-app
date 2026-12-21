@@ -1,0 +1,72 @@
+name: Windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Build and exercise installed Windows UI
+        shell: pwsh
+        run: |
+          ./windows/build.ps1
+          & .\.build\windows\install.cmd --no-setup
+          if ($LASTEXITCODE) {throw "install failed"}
+          cd "$env:LOCALAPPDATA\Programs\Cronos"
+          $env:APPDATA="$env:RUNNER_TEMP\clean home"
+          function Smoke {
+            $p=Start-Process .\Cronos.exe -ArgumentList '--smoke' -Wait -PassThru
+            if ($p.ExitCode) {
+              if (Test-Path smoke-error.txt) {Get-Content smoke-error.txt}
+              throw "UI failed with exit $($p.ExitCode)"
+            }
+          }
+          Write-Host "Testing view"
+          Smoke
+          .\cronos-cli.exe add claude demo
+          .\cronos-cli.exe add codex second
+          '{"rate_limits":{"seven_day":{"used_percentage":21}}}' | .\cronos-cli.exe capture claude demo
+          $data=.\cronos-cli.exe data | ConvertFrom-Json
+          if ($data.rows.Count -ne 2 -or $data.rows[0].windows.weekly.left -ne 79 -or $data.project) {throw "profile test failed"}
+          Write-Host "Testing view"
+          Smoke
+          .\cronos-cli.exe add claude studio
+          .\cronos-cli.exe add claude research
+          .\cronos-cli.exe add codex work
+          $env:CRONOS_FIXTURE_PREVIEW="yes"
+          $homeDir=Join-Path $env:APPDATA 'Cronos\Profiles'
+          $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          $left=94
+          foreach($profile in 'claude\studio','claude\demo','claude\research','codex\work','codex\second'){
+            $quota=@{time=$now;windows=@{session=@{left=($left-7);resets_at=($now+7200)};weekly=@{left=$left;resets_at=($now+172800)}}}
+            $quota | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM (Join-Path $homeDir "$profile\.quota.json")
+            $left-=16
+          }
+          .\cronos-cli.exe cloud demo-project billing-only
+          Smoke
+          $env:CRONOS_FIXTURE_PREVIEW="no"
+          Copy-Item windows.png "$env:GITHUB_WORKSPACE\.build\windows.png"
+          .\cronos-cli.exe cloud aws:demo:us-east-1 billing-only
+          Write-Host "Testing view"
+          Smoke
+          .\cronos-cli.exe cloud demo-project billing-only
+          Write-Host "Testing view"
+          Smoke
+          .\cronos-cli.exe cloud off
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cronos-Windows-x64
+          path: .build/Cronos-Windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-preview
+          path: .build/windows.png
