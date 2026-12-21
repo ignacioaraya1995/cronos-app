@@ -6,6 +6,8 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Collections;
+using System.Linq;
 using Obj=System.Collections.Generic.Dictionary<string,object>;
 
 class Cronos : Form {
@@ -19,7 +21,10 @@ class Cronos : Form {
     string tab="Accounts";
     static string Get(Obj d,string key){return d!=null && d.ContainsKey(key)?Convert.ToString(d[key]):"";}
     static Obj Map(Obj d,string key){return d!=null && d.ContainsKey(key)?d[key] as Obj:null;}
-    static object[] Items(Obj d,string key){return (d!=null && d.ContainsKey(key)?d[key] as object[]:null)??new object[0];}
+    static object[] Items(Obj d,string key){
+        var list=d!=null && d.ContainsKey(key)?d[key] as IList:null;
+        return list==null?new object[0]:list.Cast<object>().ToArray();
+    }
     static string Meter(Obj w,string k){
         Obj q=Map(w,k); if(q==null)return "—";
         long t;string reset="";
@@ -30,11 +35,11 @@ class Cronos : Form {
         return Math.Round(Convert.ToDouble(q["left"]))+"%  "+reset;
     }
     Button ActionButton(string name, Action action,int width){
-        var b=new Button{Text=name,Width=width,Height=33,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(48,51,59),ForeColor=Color.White,Cursor=Cursors.Hand};
+        var b=new Button{UseMnemonic=false,Text=name,Width=width,Height=33,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(48,51,59),ForeColor=Color.White,Cursor=Cursors.Hand};
         b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>action();return b;
     }
     void Title(string title,string logo){
-        var h=new Label{Text=(logo==""?"":"      ")+title,Width=388,Height=36,TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font,FontStyle.Bold)};
+        var h=new Label{UseMnemonic=false,Text=(logo==""?"":"      ")+title,Width=388,Height=36,TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font,FontStyle.Bold)};
         if(logo!=""){
             using(var im=Image.FromFile(Path.Combine(Dir,logo+".png")))h.Image=new Bitmap(im,23,23);
             h.ImageAlign=ContentAlignment.MiddleLeft;
@@ -152,11 +157,13 @@ class Cronos : Form {
                 var snapshot=new JavaScriptSerializer().Deserialize<Obj>(Call("data"));
                 if(Get(snapshot,"project")!="" && Environment.GetEnvironmentVariable("CRONOS_FIXTURE_PREVIEW")!="yes")app.tab="Cloud";
                 app.DrawData(snapshot);
+                if(app.tab=="Cloud" && app.list.Controls.Count<4)return 4;
                 app.Show();Application.DoEvents();
                 if(Environment.GetEnvironmentVariable("CRONOS_FIXTURE_PREVIEW")=="yes"){
+                    if(Items(snapshot,"rows").Length!=5 || app.list.Controls.Count<8 || app.tab!="Accounts")return 3;
                     app.status.Text="Click to copy · right-click for login · ~ last known";
                     using(var bmp=new Bitmap(app.Width,app.Height)){
-                        app.DrawToBitmap(bmp,app.ClientRectangle);
+                        app.DrawToBitmap(bmp,new Rectangle(Point.Empty,app.Size));
                         bmp.Save(Path.Combine(Dir,"windows.png"),System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
