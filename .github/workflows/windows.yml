@@ -61,6 +61,22 @@ jobs:
           Write-Host "Testing view"
           Smoke
           .\cronos-cli.exe cloud off
+          Write-Host "Testing continue"
+          $cli=(Resolve-Path .\cronos-cli.exe).Path
+          $bin="$env:RUNNER_TEMP\fake bin"
+          $work="$env:RUNNER_TEMP\my project"
+          $chats="$homeDir\claude\demo\projects\" + ($work -replace '[^A-Za-z0-9]','-')
+          New-Item -ItemType Directory -Force $bin,$work,$chats | Out-Null
+          $chat="$chats\11111111-1111-4111-8111-111111111111.jsonl"
+          '{"type":"assistant"}' | Set-Content $chat
+          '@echo off','if "%1"=="auth" goto auth','>"%RESUMED%" echo %CLAUDE_CONFIG_DIR%^|%1^|%~2','exit /b 0',':auth','echo {"loggedIn":true}' | Set-Content "$bin\claude.cmd"
+          $env:PATH="$bin;$env:PATH"
+          $env:RESUMED="$env:RUNNER_TEMP\resumed.txt"
+          Set-Location $work
+          & $cli continue claude studio
+          if ($LASTEXITCODE) {throw "continue failed"}
+          $got=(Get-Content $env:RESUMED).Trim()
+          if ($got -ne "$homeDir\claude\studio|--resume|$chat") {throw "continue passed $got"}
       - uses: actions/upload-artifact@v4
         with:
           name: Cronos-Windows-x64

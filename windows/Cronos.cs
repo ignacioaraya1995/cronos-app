@@ -66,8 +66,8 @@ class Cronos : Form {
         }
         row.Controls.Add(box);
     }
-    void Copy(string text){
-        try{Clipboard.SetText(text);status.Text="Copied · paste into PowerShell";}catch{status.Text="Clipboard unavailable";}
+    void Copy(string text,string next="paste into PowerShell"){
+        try{Clipboard.SetText(text);status.Text="Copied · "+next;}catch{status.Text="Clipboard unavailable";}
     }
     void Setup(){Process.Start(new ProcessStartInfo(Helper,"setup"){UseShellExecute=true});}
     static string Call(string op){
@@ -100,8 +100,10 @@ class Cronos : Form {
             var rows=Items(d,"rows");
             var advice=Map(d,"menu");
             if(advice!=null){
-                foreach(Obj r in rows)if(Get(r,"provider")=="claude" && Get(r,"profile")==Get(advice,"alias"))
+                foreach(Obj r in rows)if(Get(r,"provider")=="claude" && Get(r,"profile")==Get(advice,"alias")){
                     list.Controls.Add(ActionButton("Use next   ·   "+Get(r,"profile")+"   ·   "+Get(advice,"text")+" available",()=>Copy(Get(r,"command")),390));
+                    list.Controls.Add(ActionButton("Continue conversation",()=>Copy(Get(r,"resume"),"type /exit in your chat, then paste"),390));
+                }
             }
             if(rows.Length==0){Title("Welcome to Cronos","");list.Controls.Add(ActionButton("Add a Claude Code or Codex profile",Setup,350));}
             foreach(string provider in new[]{"claude","codex"}){
@@ -112,6 +114,7 @@ class Cronos : Form {
                     var line=new FlowLayoutPanel{Width=400,Height=42};
                     var btn=ActionButton(Get(row,"profile"),()=>Copy(Get(row,"command")),126);
                     var menu=new ContextMenuStrip();
+                    if(Get(row,"resume")!="")menu.Items.Add("Continue conversation here",null,(s,e)=>Copy(Get(row,"resume"),"type /exit in your chat, then paste"));
                     menu.Items.Add("Copy login command",null,(s,e)=>Copy(Get(row,"login")));
                     btn.ContextMenuStrip=menu;btn.Disposed+=(s,e)=>menu.Dispose();line.Controls.Add(btn);
                     var w=Map(row,"windows");

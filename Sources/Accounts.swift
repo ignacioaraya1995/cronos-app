@@ -18,13 +18,15 @@ struct Quota: Decodable {
 struct AgentPlan: Decodable, Identifiable {
     struct Windows: Decodable { let session, weekly: Quota? }
     let id, provider, profile, command, login: String
-    let email, expected_email, error, note, state: String?
+    let email, expected_email, error, note, state, resume: String?
     let alias_mismatch, login_pending, signed_in, usage_stale, session_cap_absent: Bool?
     let twins: [String]?
     let windows: Windows
     var active: Bool { state == "working" }
     var fix: Bool { alias_mismatch == true }
     var needsLogin: Bool { signed_in == false }
+    /// Continues this folder's latest conversation in the profile.
+    var continuation: String? { fix || needsLogin ? nil : resume }
     var session: Quota? { session_cap_absent == true ? nil : windows.session }
     var depleted: [Quota] { [session,windows.weekly].compactMap{$0}.filter{$0.left < 5} }
     var sub: String {
@@ -116,7 +118,9 @@ struct PlanSnapshot: Decodable {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType:.string)
         copied = text
-        Task { try? await Task.sleep(for:.seconds(1.5)); if copied == text { copied = nil } }
+        // A continue command also shows what to do next, so it stays longer.
+        let steps = snapshot?.rows.contains { $0.resume == text } == true
+        Task { try? await Task.sleep(for:.seconds(steps ? 8 : 1.5)); if copied == text { copied = nil } }
     }
 }
 
@@ -170,11 +174,12 @@ struct AccountList: View {
     }
     func row(_ p: AgentPlan) -> some View {
         let cmd = p.fix ? p.login : p.command
+        let continuing = p.continuation != nil && store.copied == p.continuation
         return HStack(spacing:10) {
             Button { store.copy(cmd) } label: {
                 VStack(alignment:.leading,spacing:1) {
                     HStack(spacing:5) {
-                        Text(store.copied == cmd ? "Copied" : p.profile)
+                        Text(continuing ? "/exit, then paste" : store.copied == cmd ? "Copied" : p.profile)
                             .font(.system(size:12,weight:.medium)).lineLimit(1).minimumScaleFactor(0.85)
                         if p.active { Circle().fill(.green).frame(width:6,height:6).accessibilityLabel("In use") }
                     }
@@ -200,6 +205,7 @@ struct AccountList: View {
             }
             Menu {
                 if let email = p.email { Text(email); Divider() }
+                if let go = p.continuation { Button("Continue conversation here") { store.copy(go) } }
                 Button(p.needsLogin ? "Sign in…" : "Sign in again…") { store.signIn(p) }.disabled(store.signingIn != nil)
                 Button("Copy launch command") { store.copy(cmd) }
                 if !p.fix { Button("Copy login command") { store.copy(p.login) } }
@@ -221,16 +227,26 @@ struct AccountList: View {
                     Button("Get started…") { Portable.setup() }.buttonStyle(.borderedProminent)
                 }
                 if let p = d.next {
-                    HStack {
-                        VStack(alignment:.leading,spacing:3) {
-                            Text(d.menu?.kind == "urgent" ? "Resets soon" : "Use next").font(.headline)
-                            Text((d.menu?.text ?? "") + " available · Claude Code").font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing:9) {
+                        HStack {
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(d.menu?.kind == "urgent" ? "Resets soon" : "Use next").font(.headline)
+                                Text((d.menu?.text ?? "") + " available · Claude Code").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button { store.copy(p.command) } label: {
+                                Label(store.copied == p.command ? "Copied" : p.profile,systemImage:"doc.on.doc")
+                            }.buttonStyle(.bordered).controlSize(.regular)
                         }
-                        Spacer()
-                        Button { store.copy(p.command) } label: {
-                            Label(store.copied == p.command ? "Copied" : p.profile,systemImage:"doc.on.doc")
-                        }.buttonStyle(.bordered).controlSize(.regular)
-                    }.summaryPanel()
+                        if let go = p.continuation {
+                            Button { store.copy(go) } label: {
+                                Label(store.copied == go ? "Copied. Type /exit in your chat, then paste" : "Continue conversation",
+                                      systemImage:store.copied == go ? "checkmark" : "arrow.turn.down.right")
+                                    .lineLimit(1).minimumScaleFactor(0.85).frame(maxWidth:.infinity)
+                            }.buttonStyle(.bordered).controlSize(.regular)
+                                .help("Copies a command. Exit your current chat with /exit and paste it in the same terminal to go on in \(p.profile).")
+                        }
+                    }.padding(.vertical,p.continuation == nil ? 0 : 10).summaryPanel()
                 } else if d.all_out { Text("Claude plans exhausted").foregroundStyle(.orange) }
                 ForEach(["claude","codex"],id:\.self) { provider in
                     let plans = d.rows.filter{$0.provider == provider}.sorted{ ($0.windows.weekly?.left ?? -1) > ($1.windows.weekly?.left ?? -1) }

@@ -17,6 +17,16 @@ cronos-cli link claude work ~/.claude-work --launch claude-work
 
 Click a profile to copy its command. Paste it in Terminal or PowerShell. On Windows, right-click for the login command. Claude usage comes from the [status line](https://code.claude.com/docs/en/statusline) during interactive sessions. Codex uses [App Server](https://developers.openai.com/codex/app-server/) during Refresh and after login or exit. A tilde marks readings older than ten minutes. A dash means a limit is unavailable. Use next recommends the Claude profile with the highest remaining percentage in its most constrained reported window.
 
+## Continue a conversation in another profile
+
+1. Click **Continue conversation** under Use next, or pick **Continue conversation here** from a Claude Code profile’s **⋯** menu (right-click the profile on Windows). Cronos copies a command.
+2. Type `/exit` in your current chat and paste the command in the same terminal.
+3. Claude Code opens the conversation in the new profile. If it belongs to another account, Claude Code asks first. Choose **Copy to … and continue**, then **Continue**.
+
+The other account then gets the conversation history, including files Claude read. The original stays in its profile. Cronos picks the folder’s latest conversation and lists the choices if you used several within an hour. Your organization’s policy may block the copy. This works between Claude Code profiles, not between Claude Code and Codex, and needs a current Claude Code.
+
+The current downloads predate Continue, **Sign in…** and `link`. [Build from source](#build-from-source) to use them now.
+
 ## Privacy and upgrades
 
 Cronos starts with empty profiles. It gives each CLI its own configuration directory. Each provider manages its own login. Local directories may hold credentials, session history and account data. Keep them private and out of bug reports.

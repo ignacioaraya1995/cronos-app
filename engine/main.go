@@ -154,8 +154,12 @@ func command(ctx context.Context, p, n string, args ...string) (*exec.Cmd, error
 	}
 	var c *exec.Cmd
 	if strings.EqualFold(filepath.Ext(bin), ".cmd") || strings.EqualFold(filepath.Ext(bin), ".bat") {
-		// Only fixed provider subcommands go through the Windows npm shim.
-		c = exec.CommandContext(ctx, "cmd.exe", append([]string{"/d", "/c", bin}, args...)...)
+		// The Windows npm shim is a batch file: cmd.exe would interpret these characters. "call"
+		// keeps the quotes around both paths when they contain spaces.
+		if strings.ContainsAny(bin+strings.Join(args, ""), "&|<>^%!\"") {
+			return nil, errors.New("a path contains characters the Windows command shell cannot pass safely")
+		}
+		c = exec.CommandContext(ctx, "cmd.exe", append([]string{"/d", "/c", "call", bin}, args...)...)
 	} else {
 		c = exec.CommandContext(ctx, bin, args...)
 	}
@@ -437,6 +441,9 @@ func snapshot() J {
 			if cmd, ok := cfg["launch"].(string); ok && cmd != "" {
 				row["command"] = cmd
 			}
+			if p == "claude" {
+				row["resume"] = launch(p, n, "continue")
+			}
 			if stamp == 0 {
 				row["error"] = "No usage yet"
 			}
@@ -603,6 +610,11 @@ func run(a []string) error {
 			return capture(p, n)
 		case "login":
 			return login(p, n)
+		case "continue":
+			if p != "claude" {
+				return errors.New("only Claude Code conversations can continue in another profile")
+			}
+			return resume(n)
 		case "run":
 			c, e := command(context.Background(), p, n)
 			if e != nil {
@@ -625,7 +637,7 @@ func run(a []string) error {
 	if len(a) >= 4 && a[0] == "link" {
 		return link(a[1], a[2], a[3], a[4:])
 	}
-	return errors.New("usage: cronos setup | link <claude|codex> <name> <directory> [--launch command] [--usage file] | add/login/run <claude|codex> <name> | data | refresh | cloud <project-id|off>")
+	return errors.New("usage: cronos setup | link <claude|codex> <name> <directory> [--launch command] [--usage file] | add/login/run <claude|codex> <name> | continue claude <name> | data | refresh | cloud <project-id|off>")
 }
 func main() {
 	if e := run(os.Args[1:]); e != nil {

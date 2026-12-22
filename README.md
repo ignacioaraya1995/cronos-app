@@ -1,6 +1,6 @@
 # Cronos
 
-**Know which AI account to use next.** See Claude Code and Codex limits, check reset times, and copy a profile’s launch command with one click. Right in your Mac menu bar or Windows tray.
+**Know which AI account to use next.** See Claude Code and Codex limits, check reset times, and copy a profile’s launch command with one click. Out of quota mid-task? Continue the same Claude Code conversation in another profile. Right in your Mac menu bar or Windows tray.
 
 ### Paste this into Codex or Claude Code
 
