@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var chatID = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -30,7 +32,7 @@ type chat struct {
 // slug is the folder name Claude Code gives a working directory under projects/.
 func slug(dir string) (string, error) {
 	var b strings.Builder
-	for _, r := range dir {
+	for _, r := range norm.NFC.String(dir) { // a terminal may hand over decomposed accents
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
 			b.WriteRune(r)
@@ -169,8 +171,9 @@ func choose(found []chat) (chat, error) {
 	return found[i-1], nil
 }
 
-// resume opens this folder's latest conversation in profile n. Cronos copies nothing: Claude Code
-// reads the original, asks before it shares it with another account, and makes the copy itself.
+// resume opens this folder's latest conversation in profile n. Cronos copies nothing. For a chat of
+// another account, Claude Code asks and makes the copy itself. On the same account it goes on in
+// the original file.
 func resume(n string) error {
 	dir, e := os.Getwd()
 	if e != nil {
@@ -205,10 +208,11 @@ func resume(n string) error {
 			}
 		}
 	}
+	used := from.changed.Format("Jan 2, 15:04")
 	if from.profile == n {
-		fmt.Printf("Continuing \"%s\" in %s\n", from.title, n)
+		fmt.Printf("Continuing \"%s\" (%s) in %s\n", from.title, used, n)
 	} else {
-		fmt.Printf("Continuing \"%s\" from %s in %s. Claude Code asks before it copies the conversation.\n", from.title, from.profile, n)
+		fmt.Printf("Continuing \"%s\" (%s) from %s in %s. Claude Code may ask before it shares it with another account.\n", from.title, used, from.profile, n)
 	}
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	e = c.Run()

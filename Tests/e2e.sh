@@ -65,16 +65,16 @@ echo 'PASS: sign-in, cancel, saved account'
 mkdir "$HOME/existing" && echo keep > "$HOME/existing/settings.json"
 # Usage newer than the sign-in check proves a login.
 echo '{"fetched_at":'"$(($(date +%s)+60))"',"windows":{"weekly":{"used":12}}}' > "$HOME/usage.json"
-if "$cli" link claude 8020-demo "$HOME/missing"; then exit 1; fi
-"$cli" link claude 8020-demo "$HOME/existing" --launch claude-demo --usage "$HOME/usage.json"
+if "$cli" link claude linked "$HOME/missing"; then exit 1; fi
+"$cli" link claude linked "$HOME/existing" --launch claude-demo --usage "$HOME/usage.json"
 result=$("$cli" data)
 [[ "$result" == *'"command":"claude-demo"'* && "$result" == *'"left":88'* ]] || exit 1
 [[ $(cat "$HOME/existing/settings.json") == keep && $(ls -A "$HOME/existing") == settings.json ]] || exit 1
 [[ "$result" == *'"signed_in":true'* ]] || exit 1
-"$cli" login claude 8020-demo </dev/null
+"$cli" login claude linked </dev/null
 sed -i '' 's/"fetched_at":[0-9]*/"fetched_at":1000/' "$HOME/usage.json"
 [[ $("$cli" data) != *'"left":88'* ]] || exit 1
-rm -r "$HOME/Library/Application Support/Cronos/Profiles/claude/8020-demo"
+rm -r "$HOME/Library/Application Support/Cronos/Profiles/claude/linked"
 echo 'PASS: link an existing profile without changing it'
 "$cli" add claude next
 real=$(cat "$HOME/bin/claude")
@@ -102,7 +102,7 @@ target="$HOME/Library/Application Support/Cronos/Profiles/claude/next"
 kept=$(ls -A "$target")
 said=$(cd "$HOME/my project" && "$cli" continue claude next </dev/null)
 [[ $(cat "$HOME/resumed") == "$target|$folder|--resume|$chats/$good.jsonl|" ]] || exit 1
-[[ "$said" == *'"Fix the [31mlogin" from old in next'* && "$said" != *$'\033'* ]] || exit 1
+[[ "$said" == *'"Fix the [31mlogin" (Jan 2, 12:00) from old in next'* && "$said" != *$'\033'* ]] || exit 1
 (cd "$HOME/my project" && "$cli" continue claude old </dev/null)
 [[ $(cat "$HOME/resumed") == "$HOME/existing|$folder|--own-option|--resume|$chats/$good.jsonl|" ]] || exit 1
 [[ $(find "$HOME/existing" -type f -exec shasum {} +) == "$before" && $(ls -A "$target") == "$kept" ]] || exit 1
@@ -119,8 +119,28 @@ rm "$HOME/resumed"
 [[ $(pick 9) == *'no such conversation'* ]] || exit 1
 test ! -e "$HOME/resumed"
 [[ $("$cli" data) == *"continue claude next"* ]] || exit 1
+# The newer copy of the same chat wins, and the default directory needs no override.
+mkdir "$HOME/.claude"
+"$cli" link claude default "$HOME/.claude"
+copy="$HOME/.claude/projects/$(basename "$chats")"
+mkdir -p "$copy"
+cp "$chats/$good.jsonl" "$copy/"
+touch -t 202601021500 "$copy/$good.jsonl"
+(cd "$HOME/my project" && "$cli" continue claude default </dev/null)
+[[ $(cat "$HOME/resumed") == "|$folder|--resume|$copy/$good.jsonl|" ]] || exit 1
+accent="$HOME/An"$'\xcc\x83'"o"
+mkdir "$accent"
+mkdir -p "$(dirname "$chats")/$(cd "$HOME" && pwd -P | tr -c 'A-Za-z0-9\n' '-')-A-o"
+cp "$chats/$good.jsonl" "$(dirname "$chats")"/*-A-o/
+(cd "$accent" && "$cli" continue claude next </dev/null)
+[[ $(cat "$HOME/resumed") == *"-A-o/$good.jsonl|" ]] || exit 1
+rm "$HOME/resumed"
+long="$HOME/$(printf 'x%.0s' {1..200})"
+mkdir "$long"
+said=$(cd "$long" && "$cli" continue claude next </dev/null 2>&1) && exit 1
+[[ "$said" == *'too long'* && ! -e "$HOME/resumed" ]] || exit 1
 printf '%s\n' "$real" > "$HOME/bin/claude"
-rm -r "$target" "$HOME/Library/Application Support/Cronos/Profiles/claude/old"
+rm -r "$target" "$HOME/Library/Application Support/Cronos/Profiles/claude/"{old,default}
 echo 'PASS: continue a conversation in another profile without copying or changing it'
 printf 'claude\nwork\ny\n\n' | "$cli" setup
 test -f "$HOME/login-ok"

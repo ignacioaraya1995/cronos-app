@@ -156,7 +156,7 @@ func command(ctx context.Context, p, n string, args ...string) (*exec.Cmd, error
 	if strings.EqualFold(filepath.Ext(bin), ".cmd") || strings.EqualFold(filepath.Ext(bin), ".bat") {
 		// The Windows npm shim is a batch file: cmd.exe would interpret these characters. "call"
 		// keeps the quotes around both paths when they contain spaces.
-		if strings.ContainsAny(bin+strings.Join(args, ""), "&|<>^%!\"") {
+		if strings.ContainsAny(bin+strings.Join(args, ""), "&|<>^%\"") {
 			return nil, errors.New("a path contains characters the Windows command shell cannot pass safely")
 		}
 		c = exec.CommandContext(ctx, "cmd.exe", append([]string{"/d", "/c", "call", bin}, args...)...)

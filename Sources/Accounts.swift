@@ -33,7 +33,7 @@ struct AgentPlan: Decodable, Identifiable {
         if fix { return "Sign in as " + (expected_email ?? profile) }
         if login_pending == true { return "Waiting for sign-in…" }
         if needsLogin { return "Not signed in" }
-        if session == nil && windows.weekly == nil && (error == nil || error == "No usage yet") { return email ?? "Signed in" }
+        if session == nil && windows.weekly == nil && (error == nil || error == "No usage yet") { return email ?? (signed_in == true ? "Signed in" : "Refresh to check sign-in") }
         if let error, !error.isEmpty { return error }
         if let q = depleted.max(by: {($0.resets_at ?? 0) < ($1.resets_at ?? 0)}) { return "Out · resets in " + q.reset }
         if let twins, !twins.isEmpty { return "Shared with " + twins.joined(separator:", ") }

@@ -12,6 +12,8 @@ Choose your profiles and sign in through the official CLI. No tokens to paste. N
 
 [**Download for Mac**](https://raw.githubusercontent.com/ignacioaraya1995/cronos-app/main/downloads/Cronos-macOS-arm64.zip) · [**Download for Windows**](https://raw.githubusercontent.com/ignacioaraya1995/cronos-app/main/downloads/Cronos-Windows-x64.zip) · [Install guide](docs/setup.md)
 
+*Continue, menu bar sign-in and linked profiles are newer than these downloads. [Build from source](docs/setup.md#build-from-source) to use them now.*
+
 <p>
   <img src="docs/accounts.png" width="32%" alt="Cronos on macOS showing Claude Code and Codex limits and reset times">
   <img src="docs/windows.png" width="32%" alt="Cronos on Windows showing profile quotas">

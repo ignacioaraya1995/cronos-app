@@ -43,7 +43,7 @@ jobs:
           .\cronos-cli.exe add codex work
           $env:CRONOS_FIXTURE_PREVIEW="yes"
           $homeDir=Join-Path $env:APPDATA 'Cronos\Profiles'
-          $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+60 # newer than the sign-in check, which proves a login
           $left=94
           foreach($profile in 'claude\studio','claude\demo','claude\research','codex\work','codex\second'){
             $quota=@{time=$now;windows=@{session=@{left=($left-7);resets_at=($now+7200)};weekly=@{left=$left;resets_at=($now+172800)}}}
