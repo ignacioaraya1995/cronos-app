@@ -18,17 +18,22 @@ struct Quota: Decodable {
 struct AgentPlan: Decodable, Identifiable {
     struct Windows: Decodable { let session, weekly: Quota? }
     let id, provider, profile, command, login: String
-    let email, expected_email, error, note, state: String?
-    let alias_mismatch, login_pending, usage_stale, session_cap_absent: Bool?
+    let email, expected_email, error, note, state, resume: String?
+    let alias_mismatch, login_pending, signed_in, usage_stale, session_cap_absent: Bool?
     let twins: [String]?
     let windows: Windows
     var active: Bool { state == "working" }
     var fix: Bool { alias_mismatch == true }
+    var needsLogin: Bool { signed_in == false }
+    /// Continues this folder's latest conversation in the profile.
+    var continuation: String? { fix || needsLogin ? nil : resume }
     var session: Quota? { session_cap_absent == true ? nil : windows.session }
     var depleted: [Quota] { [session,windows.weekly].compactMap{$0}.filter{$0.left < 5} }
     var sub: String {
         if fix { return "Sign in as " + (expected_email ?? profile) }
         if login_pending == true { return "Waiting for sign-in…" }
+        if needsLogin { return "Not signed in" }
+        if session == nil && windows.weekly == nil && (error == nil || error == "No usage yet") { return email ?? (signed_in == true ? "Signed in" : "Refresh to check sign-in") }
         if let error, !error.isEmpty { return error }
         if let q = depleted.max(by: {($0.resets_at ?? 0) < ($1.resets_at ?? 0)}) { return "Out · resets in " + q.reset }
         if let twins, !twins.isEmpty { return "Shared with " + twins.joined(separator:", ") }
@@ -44,7 +49,7 @@ struct PlanSnapshot: Decodable {
     let menu: Advice?
     let polling, all_out: Bool
     var next: AgentPlan? {
-        rows.first { $0.provider == "claude" && $0.profile == menu?.alias && !$0.fix && $0.depleted.isEmpty && !all_out }
+        rows.first { $0.provider == "claude" && $0.profile == menu?.alias && !$0.fix && !$0.needsLogin && $0.depleted.isEmpty && !all_out }
     }
 }
 @MainActor final class PlanStore: ObservableObject {
@@ -53,6 +58,44 @@ struct PlanSnapshot: Decodable {
     @Published var error: String?
     @Published var copied: String?
     @Published private(set) var busy = false
+    @Published private(set) var signingIn: String?
+    private var login: Process?
+    private var cancelled = false
+    /// Runs the provider's own browser sign-in. Its CLI saves the login in the profile.
+    func signIn(_ p: AgentPlan) {
+        guard signingIn == nil else { return }
+        let task = Portable.helper(["login",p.provider,p.profile])
+        cancelled = false
+        error = nil
+        task.terminationHandler = { done in
+            let ok = done.terminationStatus == 0 && done.terminationReason == .exit
+            Task { @MainActor in self.finishSignIn(p,ok:ok) }
+        }
+        do { try task.run() } catch { self.error = "Cannot start sign-in"; return }
+        login = task
+        signingIn = p.id
+        Task {
+            try? await Task.sleep(for:.seconds(600))
+            if login === task { cancelSignIn() }
+        }
+    }
+    func cancelSignIn() {
+        cancelled = true
+        if login?.isRunning == true { login?.terminate() }
+    }
+    private func finishSignIn(_ p: AgentPlan, ok: Bool) {
+        login = nil
+        signingIn = nil
+        if !ok && !cancelled { error = "Sign-in to \(p.profile) did not finish. Try again." }
+        reload()
+    }
+    /// Reads fresh data even when a fetch is already running.
+    private func reload() {
+        Task {
+            while busy { try? await Task.sleep(for:.milliseconds(100)) }
+            fetch()
+        }
+    }
     func fetch(_ route: String = "data") {
         guard !busy else { return }
         busy = true
@@ -75,7 +118,9 @@ struct PlanSnapshot: Decodable {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType:.string)
         copied = text
-        Task { try? await Task.sleep(for:.seconds(1.5)); if copied == text { copied = nil } }
+        // A continue command also shows what to do next, so it stays longer.
+        let steps = snapshot?.rows.contains { $0.resume == text } == true
+        Task { try? await Task.sleep(for:.seconds(steps ? 8 : 1.5)); if copied == text { copied = nil } }
     }
 }
 
@@ -129,23 +174,39 @@ struct AccountList: View {
     }
     func row(_ p: AgentPlan) -> some View {
         let cmd = p.fix ? p.login : p.command
+        let continuing = p.continuation != nil && store.copied == p.continuation
         return HStack(spacing:10) {
             Button { store.copy(cmd) } label: {
                 VStack(alignment:.leading,spacing:1) {
                     HStack(spacing:5) {
-                        Text(store.copied == cmd ? "Copied" : p.profile)
+                        Text(continuing ? "/exit, then paste" : store.copied == cmd ? "Copied" : p.profile)
                             .font(.system(size:12,weight:.medium)).lineLimit(1).minimumScaleFactor(0.85)
                         if p.active { Circle().fill(.green).frame(width:6,height:6).accessibilityLabel("In use") }
                     }
-                    if p.fix || p.login_pending == true || p.error?.isEmpty == false {
-                        Text(p.sub).font(.caption2).foregroundStyle(.orange).lineLimit(1)
+                    if p.fix || p.needsLogin || p.login_pending == true || p.error?.isEmpty == false {
+                        Text(p.sub).font(.caption2).foregroundStyle(p.needsLogin || p.error == "No usage yet" ? Color.secondary : .orange)
+                            .lineLimit(1).truncationMode(.middle)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain).help(p.sub + "\nCopy " + cmd)
-            meter(p.fix ? nil : p.session,stale:p.usage_stale == true)
-            meter(p.fix ? nil : p.windows.weekly,stale:p.usage_stale == true)
+            if store.signingIn == p.id {
+                HStack(spacing:6) {
+                    ProgressView().controlSize(.small)
+                    Text("In browser…").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength:0)
+                    Button("Cancel") { store.cancelSignIn() }.controlSize(.small)
+                }.frame(width:170)
+            } else if p.needsLogin {
+                Button("Sign in…") { store.signIn(p) }.controlSize(.small).disabled(store.signingIn != nil)
+                    .accessibilityLabel("Sign in to " + p.profile).frame(width:170,alignment:.trailing)
+            } else {
+                meter(p.fix ? nil : p.session,stale:p.usage_stale == true)
+                meter(p.fix ? nil : p.windows.weekly,stale:p.usage_stale == true)
+            }
             Menu {
                 if let email = p.email { Text(email); Divider() }
+                if let go = p.continuation { Button("Continue conversation here") { store.copy(go) } }
+                Button(p.needsLogin ? "Sign in…" : "Sign in again…") { store.signIn(p) }.disabled(store.signingIn != nil)
                 Button("Copy launch command") { store.copy(cmd) }
                 if !p.fix { Button("Copy login command") { store.copy(p.login) } }
             } label: { Image(systemName:"ellipsis").foregroundStyle(.secondary) }
@@ -166,16 +227,26 @@ struct AccountList: View {
                     Button("Get started…") { Portable.setup() }.buttonStyle(.borderedProminent)
                 }
                 if let p = d.next {
-                    HStack {
-                        VStack(alignment:.leading,spacing:3) {
-                            Text(d.menu?.kind == "urgent" ? "Resets soon" : "Use next").font(.headline)
-                            Text((d.menu?.text ?? "") + " available · Claude Code").font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing:9) {
+                        HStack {
+                            VStack(alignment:.leading,spacing:3) {
+                                Text(d.menu?.kind == "urgent" ? "Resets soon" : "Use next").font(.headline)
+                                Text((d.menu?.text ?? "") + " available · Claude Code").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button { store.copy(p.command) } label: {
+                                Label(store.copied == p.command ? "Copied" : p.profile,systemImage:"doc.on.doc")
+                            }.buttonStyle(.bordered).controlSize(.regular)
                         }
-                        Spacer()
-                        Button { store.copy(p.command) } label: {
-                            Label(store.copied == p.command ? "Copied" : p.profile,systemImage:"doc.on.doc")
-                        }.buttonStyle(.bordered).controlSize(.regular)
-                    }.summaryPanel()
+                        if let go = p.continuation {
+                            Button { store.copy(go) } label: {
+                                Label(store.copied == go ? "Copied. Type /exit in your chat, then paste" : "Continue conversation",
+                                      systemImage:store.copied == go ? "checkmark" : "arrow.turn.down.right")
+                                    .lineLimit(1).minimumScaleFactor(0.85).frame(maxWidth:.infinity)
+                            }.buttonStyle(.bordered).controlSize(.regular)
+                                .help("Copies a command. Exit your current chat with /exit and paste it in the same terminal to go on in \(p.profile).")
+                        }
+                    }.padding(.vertical,p.continuation == nil ? 0 : 10).summaryPanel()
                 } else if d.all_out { Text("Claude plans exhausted").foregroundStyle(.orange) }
                 ForEach(["claude","codex"],id:\.self) { provider in
                     let plans = d.rows.filter{$0.provider == provider}.sorted{ ($0.windows.weekly?.left ?? -1) > ($1.windows.weekly?.left ?? -1) }

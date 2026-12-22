@@ -128,6 +128,7 @@ struct Panel: View {
             menu.popUp(positioning:nil,at:NSPoint(x:0,y:-4),in:b)
         } else if pop.isShown {pop.performClose(nil)} else {reveal()}
     }
+    func applicationWillTerminate(_ n:Notification) {store.cancelSignIn()}
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {reveal();return true}
 }
 let app = NSApplication.shared

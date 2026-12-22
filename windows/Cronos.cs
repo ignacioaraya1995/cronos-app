@@ -66,8 +66,8 @@ class Cronos : Form {
         }
         row.Controls.Add(box);
     }
-    void Copy(string text){
-        try{Clipboard.SetText(text);status.Text="Copied · paste into PowerShell";}catch{status.Text="Clipboard unavailable";}
+    void Copy(string text,string next="paste into PowerShell"){
+        try{Clipboard.SetText(text);status.Text="Copied · "+next;}catch{status.Text="Clipboard unavailable";}
     }
     void Setup(){Process.Start(new ProcessStartInfo(Helper,"setup"){UseShellExecute=true});}
     static string Call(string op){
@@ -100,8 +100,10 @@ class Cronos : Form {
             var rows=Items(d,"rows");
             var advice=Map(d,"menu");
             if(advice!=null){
-                foreach(Obj r in rows)if(Get(r,"provider")=="claude" && Get(r,"profile")==Get(advice,"alias"))
+                foreach(Obj r in rows)if(Get(r,"provider")=="claude" && Get(r,"profile")==Get(advice,"alias")){
                     list.Controls.Add(ActionButton("Use next   ·   "+Get(r,"profile")+"   ·   "+Get(advice,"text")+" available",()=>Copy(Get(r,"command")),390));
+                    list.Controls.Add(ActionButton("Continue conversation",()=>Copy(Get(r,"resume"),"type /exit in your chat, then paste into PowerShell"),390));
+                }
             }
             if(rows.Length==0){Title("Welcome to Cronos","");list.Controls.Add(ActionButton("Add a Claude Code or Codex profile",Setup,350));}
             foreach(string provider in new[]{"claude","codex"}){
@@ -112,6 +114,7 @@ class Cronos : Form {
                     var line=new FlowLayoutPanel{Width=400,Height=42};
                     var btn=ActionButton(Get(row,"profile"),()=>Copy(Get(row,"command")),126);
                     var menu=new ContextMenuStrip();
+                    if(Get(row,"resume")!="")menu.Items.Add("Continue conversation here",null,(s,e)=>Copy(Get(row,"resume"),"type /exit in your chat, then paste into PowerShell"));
                     menu.Items.Add("Copy login command",null,(s,e)=>Copy(Get(row,"login")));
                     btn.ContextMenuStrip=menu;btn.Disposed+=(s,e)=>menu.Dispose();line.Controls.Add(btn);
                     var w=Map(row,"windows");
@@ -139,7 +142,7 @@ class Cronos : Form {
     void Reveal(){Show();WindowState=FormWindowState.Normal;Activate();LoadData(false);}
     Cronos(){
         Text="Cronos";Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(29,31,36);ForeColor=Color.White;
-        ClientSize=new Size(448,490);MinimumSize=new Size(464,340);StartPosition=FormStartPosition.CenterScreen;
+        ClientSize=new Size(448,532);MinimumSize=new Size(464,340);StartPosition=FormStartPosition.CenterScreen;
         list.Dock=DockStyle.Fill;list.AutoScroll=true;list.WrapContents=false;list.FlowDirection=FlowDirection.TopDown;list.Padding=new Padding(12);
         status.Dock=DockStyle.Bottom;status.Height=48;status.Padding=new Padding(14,4,4,0);status.ForeColor=Color.LightGray;
         Controls.Add(list);Controls.Add(status);Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
