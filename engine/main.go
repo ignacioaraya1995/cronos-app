@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
 type J = map[string]any
 
-var alias = regexp.MustCompile("^[a-z][a-z0-9_-]{0,29}$")
+var alias = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,29}$")
 var project = regexp.MustCompile("^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 var root, self string
 
@@ -25,6 +28,60 @@ func valid(p, n string) bool {
 	return (p == "claude" || p == "codex") && alias.MatchString(n) && !regexp.MustCompile("^(con|prn|aux|nul|com[0-9]|lpt[0-9])$").MatchString(n)
 }
 func path(p, n string) string { return filepath.Join(root, p, n) }
+
+// home is the CLI's configuration directory: the profile itself, or the existing one it links to.
+func home(p, n string) string {
+	if d, ok := read(filepath.Join(path(p, n), ".cronos.json"))["home"].(string); ok && d != "" {
+		return d
+	}
+	return path(p, n)
+}
+
+// link shows an existing CLI configuration directory in Cronos. Its login, settings and
+// history stay where they are: nothing in it is copied or changed.
+func link(p, n, dir string, opts []string) error {
+	if !valid(p, n) {
+		return errors.New("use claude or codex and a lowercase alias starting with a letter or digit (1–30 characters)")
+	}
+	dir, e := filepath.Abs(dir)
+	if e != nil {
+		return e
+	}
+	if st, e := os.Stat(dir); e != nil || !st.IsDir() {
+		return errors.New("the directory to link does not exist")
+	}
+	cfg := J{"created": true, "home": dir}
+	for len(opts) >= 2 {
+		switch opts[0] {
+		case "--launch":
+			cfg["launch"] = opts[1]
+		case "--usage":
+			f, e := filepath.Abs(opts[1])
+			if e != nil {
+				return e
+			}
+			cfg["usage"] = f
+		default:
+			return errors.New("unknown option " + opts[0])
+		}
+		opts = opts[2:]
+	}
+	if len(opts) > 0 {
+		return errors.New("missing value for " + opts[0])
+	}
+	d := path(p, n)
+	if e := os.MkdirAll(filepath.Dir(d), 0700); e != nil {
+		return e
+	}
+	if e := os.Mkdir(d, 0700); e != nil {
+		return errors.New("profile exists or cannot be created; choose another name")
+	}
+	if e := save(filepath.Join(d, ".cronos.json"), cfg); e != nil {
+		return e
+	}
+	check(p, n) // Best effort: an unreadable status stays unknown.
+	return nil
+}
 func save(f string, v any) error {
 	b, e := json.Marshal(v)
 	if e != nil {
@@ -54,7 +111,7 @@ func launch(p, n, op string) string {
 }
 func add(p, n string) error {
 	if !valid(p, n) {
-		return errors.New("use claude or codex and a lowercase alias starting with a letter (1–30 characters)")
+		return errors.New("use claude or codex and a lowercase alias starting with a letter or digit (1–30 characters)")
 	}
 	d := path(p, n)
 	if e := os.MkdirAll(filepath.Dir(d), 0700); e != nil {
@@ -72,11 +129,15 @@ func add(p, n string) error {
 			return e
 		}
 	}
+	// A new directory has no login yet.
+	if e := save(filepath.Join(d, ".account.json"), J{"signed_in": false, "checked": time.Now().Unix()}); e != nil {
+		return e
+	}
 	return save(filepath.Join(d, ".cronos.json"), J{"created": true})
 }
 func command(ctx context.Context, p, n string, args ...string) (*exec.Cmd, error) {
-	d := path(p, n)
-	if !valid(p, n) || read(filepath.Join(d, ".cronos.json"))["created"] != true {
+	d := home(p, n)
+	if !valid(p, n) || read(filepath.Join(path(p, n), ".cronos.json"))["created"] != true {
 		return nil, errors.New("unknown profile")
 	}
 	bin, e := exec.LookPath(p)
@@ -111,7 +172,10 @@ func command(ctx context.Context, p, n string, args ...string) (*exec.Cmd, error
 	if p == "claude" {
 		key = "CLAUDE_CONFIG_DIR"
 	}
-	c.Env = append(c.Env, key+"="+d)
+	// The default directory works only without the override: Claude Code keeps that login elsewhere.
+	if user, e := os.UserHomeDir(); e != nil || d != filepath.Join(user, "."+p) {
+		c.Env = append(c.Env, key+"="+d)
+	}
 	return c, nil
 }
 func obj(x any) J { v, _ := x.(J); return v }
@@ -156,7 +220,7 @@ func codex(n string) error {
 	if e != nil {
 		return e
 	}
-	c.Dir = path("codex", n)
+	c.Dir = home("codex", n)
 	in, e := c.StdinPipe()
 	if e != nil {
 		return e
@@ -222,6 +286,118 @@ func codex(n string) error {
 	}
 	return writeUsage("codex", n, s, w)
 }
+
+// check asks the provider's CLI whether a profile is signed in and remembers the answer.
+func check(p, n string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	args := []string{"login", "status"}
+	if p == "claude" {
+		args = []string{"auth", "status"}
+	}
+	c, e := command(ctx, p, n, args...)
+	if e != nil {
+		return e
+	}
+	out, e := c.Output()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	old := read(filepath.Join(path(p, n), ".account.json"))
+	account := J{"signed_in": e == nil, "checked": time.Now().Unix()}
+	if since, ok := old["since"]; ok {
+		account["since"] = since
+	}
+	if p == "claude" {
+		var status J
+		if json.Unmarshal(out, &status) != nil {
+			return errors.New("cannot read Claude sign-in status")
+		}
+		signedIn, ok := status["loggedIn"].(bool)
+		if !ok {
+			return errors.New("cannot read Claude sign-in status")
+		}
+		account["signed_in"] = signedIn
+		if email, ok := status["email"].(string); ok && signedIn {
+			account["email"] = email
+			if before, ok := old["email"].(string); ok && before != email {
+				forget(p, n, account)
+			}
+		}
+	} else if exit := new(exec.ExitError); e != nil && !errors.As(e, &exit) {
+		return e
+	}
+	return save(filepath.Join(path(p, n), ".account.json"), account)
+}
+
+// forget drops quota that belongs to the account used before now.
+func forget(p, n string, account J) {
+	account["since"] = time.Now().Unix()
+	os.Remove(filepath.Join(path(p, n), ".quota.json"))
+}
+func login(p, n string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	args := []string{"login"}
+	if p == "claude" {
+		args = []string{"auth", "login"}
+	}
+	c, e := command(ctx, p, n, args...)
+	if e != nil {
+		return e
+	}
+	c.Cancel = func() error {
+		if runtime.GOOS == "windows" {
+			return c.Process.Kill()
+		}
+		return c.Process.Signal(syscall.SIGTERM)
+	}
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if e = c.Run(); e != nil {
+		return e
+	}
+	account := J{"signed_in": true, "checked": time.Now().Unix()}
+	forget(p, n, account)
+	if e = save(filepath.Join(path(p, n), ".account.json"), account); e != nil {
+		return e
+	}
+	if e = check(p, n); e != nil {
+		fmt.Fprintln(os.Stderr, "Signed in, but status is unavailable:", e)
+	}
+	if p == "codex" {
+		if e = codex(n); e != nil {
+			fmt.Fprintln(os.Stderr, "Signed in, but usage is unavailable:", e)
+		}
+	}
+	return nil
+}
+
+// external reads the usage file of a linked profile:
+// {"fetched_at": unix, "windows": {"session"|"weekly": {"used": percent, "resets_at": unix}}}
+func external(f J) J {
+	w := obj(f["windows"])
+	s, q := quota(w["session"], "used", "resets_at"), quota(w["weekly"], "used", "resets_at")
+	t, ok := f["fetched_at"].(float64)
+	if !ok || (s == nil && q == nil) {
+		return nil
+	}
+	windows := J{}
+	if s != nil {
+		windows["session"] = s
+	}
+	if q != nil {
+		windows["weekly"] = q
+	}
+	return J{"time": t, "windows": windows}
+}
+func newer(a, b J) J {
+	x, _ := a["time"].(float64)
+	y, _ := b["time"].(float64)
+	if y > x {
+		return b
+	}
+	return a
+}
 func snapshot() J {
 	rows := []J{}
 	best := -1.0
@@ -233,14 +409,34 @@ func snapshot() J {
 			if !d.IsDir() || !valid(p, n) || read(filepath.Join(path(p, n), ".cronos.json"))["created"] != true {
 				continue
 			}
+			cfg := read(filepath.Join(path(p, n), ".cronos.json"))
 			cache := read(filepath.Join(path(p, n), ".quota.json"))
+			if f, ok := cfg["usage"].(string); ok {
+				cache = newer(cache, external(read(f)))
+			}
+			account := read(filepath.Join(path(p, n), ".account.json"))
+			since, _ := account["since"].(float64)
 			stamp, _ := cache["time"].(float64)
+			if stamp < since {
+				cache, stamp = nil, 0
+			}
 			windows := obj(cache["windows"])
 			if windows == nil {
 				windows = J{}
 			}
 			stale := float64(time.Now().Unix())-stamp > 600
 			row := J{"id": p + ":" + n, "provider": p, "profile": n, "command": launch(p, n, "run"), "login": launch(p, n, "login"), "windows": windows, "usage_stale": stale}
+			checked, _ := account["checked"].(float64)
+			// Left out when unknown. Quota newer than the last check proves a login.
+			if signedIn, known := account["signed_in"].(bool); known || stamp > 0 {
+				row["signed_in"] = signedIn || stamp > checked
+			}
+			if email, ok := account["email"].(string); ok {
+				row["email"] = email
+			}
+			if cmd, ok := cfg["launch"].(string); ok && cmd != "" {
+				row["command"] = cmd
+			}
 			if stamp == 0 {
 				row["error"] = "No usage yet"
 			}
@@ -256,7 +452,7 @@ func snapshot() J {
 					score = v
 				}
 			}
-			if p == "claude" && !stale && score >= 5 && score > best && row["error"] == nil {
+			if p == "claude" && row["signed_in"] != false && !stale && score >= 5 && score > best && row["error"] == nil {
 				best = score
 				pick = J{"alias": n, "text": fmt.Sprintf("%.0f%%", score), "kind": "ready"}
 			}
@@ -367,8 +563,18 @@ func run(a []string) error {
 			return askCloud(ask)
 		case "refresh", "refresh-cloud":
 			data := snapshot()
+			if a[0] == "refresh" {
+				var wg sync.WaitGroup
+				for _, row := range data["rows"].([]J) {
+					p, n := row["provider"].(string), row["profile"].(string)
+					wg.Add(1)
+					go func() { defer wg.Done(); check(p, n) }()
+				}
+				wg.Wait()
+				data = snapshot()
+			}
 			for _, row := range data["rows"].([]J) {
-				if a[0] == "refresh" && row["provider"] == "codex" {
+				if a[0] == "refresh" && row["provider"] == "codex" && row["signed_in"] != false {
 					if e := codex(row["profile"].(string)); e != nil {
 						err = errors.New("Codex unavailable. Check login and plan limits.")
 					}
@@ -395,22 +601,19 @@ func run(a []string) error {
 			return add(p, n)
 		case "capture":
 			return capture(p, n)
-		case "login", "run":
-			var args []string
-			if a[0] == "login" {
-				args = []string{"login"}
-				if p == "claude" {
-					args = []string{"auth", "login"}
-				}
-			}
-			c, e := command(context.Background(), p, n, args...)
+		case "login":
+			return login(p, n)
+		case "run":
+			c, e := command(context.Background(), p, n)
 			if e != nil {
 				return e
 			}
 			c.Stdout = os.Stdout
 			c.Stdin = os.Stdin
 			c.Stderr = os.Stderr
-			if e = c.Run(); e != nil {
+			e = c.Run()
+			check(p, n)
+			if e != nil {
 				return e
 			}
 			if p == "codex" {
@@ -419,7 +622,10 @@ func run(a []string) error {
 			return nil
 		}
 	}
-	return errors.New("usage: cronos setup | add/login/run <claude|codex> <name> | data | refresh | cloud <project-id|off>")
+	if len(a) >= 4 && a[0] == "link" {
+		return link(a[1], a[2], a[3], a[4:])
+	}
+	return errors.New("usage: cronos setup | link <claude|codex> <name> <directory> [--launch command] [--usage file] | add/login/run <claude|codex> <name> | data | refresh | cloud <project-id|off>")
 }
 func main() {
 	if e := run(os.Args[1:]); e != nil {

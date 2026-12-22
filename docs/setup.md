@@ -7,7 +7,15 @@ Download your ZIP from the [README](../README.md). Check it against [SHA256SUMS]
 
 Choose a provider and a profile name such as `work`. Use [Claude Code](https://code.claude.com/docs/en/setup) or [Codex CLI](https://developers.openai.com/codex/cli/) to sign in. Use Setup to add more profiles. Choose none for cloud unless you want AWS or Google Cloud. Billing opens in your browser, so check which account is active there. Inventory requires the appropriate CLI and permission to list machines. AWS covers the region you select.
 
-Click a profile to copy its command. Paste it in Terminal or PowerShell. For login commands use the profile menu, or right-click on Windows. Claude usage comes from the [status line](https://code.claude.com/docs/en/statusline) during interactive sessions. Codex uses [App Server](https://developers.openai.com/codex/app-server/) during Refresh and after login or exit. A tilde marks readings older than ten minutes. A dash means a limit is unavailable. Use next recommends the Claude profile with the highest remaining percentage in its most constrained reported window.
+Click **Sign in…** next to a profile on Mac. Your browser opens, and the provider’s CLI saves the login in that profile. Check the account shown in the browser first.
+
+Already have separate profile directories? Link them to keep their login, settings and history. Cronos copies nothing out of them:
+
+```sh
+cronos-cli link claude work ~/.claude-work --launch claude-work
+```
+
+Click a profile to copy its command. Paste it in Terminal or PowerShell. On Windows, right-click for the login command. Claude usage comes from the [status line](https://code.claude.com/docs/en/statusline) during interactive sessions. Codex uses [App Server](https://developers.openai.com/codex/app-server/) during Refresh and after login or exit. A tilde marks readings older than ten minutes. A dash means a limit is unavailable. Use next recommends the Claude profile with the highest remaining percentage in its most constrained reported window.
 
 ## Privacy and upgrades
 

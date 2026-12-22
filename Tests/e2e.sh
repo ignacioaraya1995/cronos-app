@@ -13,7 +13,12 @@ cat > "$HOME/bin/claude" <<'SH'
 set -eu
 [[ "$CLAUDE_CONFIG_DIR" == "$HOME/Library/Application Support/Cronos/Profiles/claude/work" ]]
 [[ -z "${ANTHROPIC_API_KEY:-}" && -z "${CODEX_HOME:-}" ]]
+if [[ "$*" == 'auth status' ]]; then
+  [[ -f "$HOME/login-ok" ]] || { echo '{"loggedIn":false}'; exit 1; }
+  echo '{"loggedIn":true,"email":"demo@example.com"}'; exit 0
+fi
 [[ "$*" == 'auth login' ]] || exit 1
+if [[ -f "$HOME/hang" ]]; then echo $$ > "$HOME/login-pid"; exec sleep 60; fi
 touch "$HOME/login-ok"
 SH
 cat > "$HOME/bin/codex" <<'SH'
@@ -21,6 +26,7 @@ cat > "$HOME/bin/codex" <<'SH'
 set -eu
 [[ "$CODEX_HOME" == "$HOME/Library/Application Support/Cronos/Profiles/codex/home" ]]
 [[ -z "${OPENAI_API_KEY:-}" && -z "${CLAUDE_CONFIG_DIR:-}" ]]
+if [[ "$*" == "login status" ]]; then [[ -f "$HOME/login-codex" ]]; exit; fi
 if [[ "$*" == "login" ]]; then touch "$HOME/login-codex"; exit 0; fi
 [[ "$*" == "app-server" ]]
 read -r hello; [[ "$hello" == *initialize* ]]
@@ -37,6 +43,37 @@ SH
 chmod +x "$HOME"/bin/*
 export OPENAI_API_KEY=fixture ANTHROPIC_API_KEY=fixture
 "$cli" data | grep -q '"rows":\[\]'
+"$cli" add claude work
+"$cli" refresh
+"$cli" data | grep -q '"signed_in":false'
+touch "$HOME/hang"
+"$cli" login claude work </dev/null & pid=$!
+for _ in {1..50}; do [[ -s "$HOME/login-pid" ]] && break; sleep 0.1; done
+kill -TERM $pid
+if wait $pid; then exit 1; fi
+if kill -0 "$(cat "$HOME/login-pid")" 2>/dev/null; then exit 1; fi
+rm "$HOME/hang"
+"$cli" login claude work </dev/null
+printf "%s" "{\"rate_limits\":{\"seven_day\":{\"used_percentage\":5}}}" | "$cli" capture claude work >/dev/null
+"$cli" data | grep -q "\"left\":95"
+"$cli" login claude work </dev/null
+if "$cli" data | grep -q "\"left\":95"; then exit 1; fi
+"$cli" data | grep '"signed_in":true' | grep -q 'demo@example.com'
+rm -r "$HOME/Library/Application Support/Cronos/Profiles/claude/work" "$HOME/login-ok"
+echo 'PASS: sign-in, cancel, saved account'
+mkdir "$HOME/existing" && echo keep > "$HOME/existing/settings.json"
+echo '{"fetched_at":'"$(date +%s)"',"windows":{"weekly":{"used":12}}}' > "$HOME/usage.json"
+if "$cli" link claude 8020-demo "$HOME/missing"; then exit 1; fi
+"$cli" link claude 8020-demo "$HOME/existing" --launch claude-demo --usage "$HOME/usage.json"
+result=$("$cli" data)
+[[ "$result" == *'"command":"claude-demo"'* && "$result" == *'"left":88'* ]]
+[[ $(cat "$HOME/existing/settings.json") == keep && $(ls -A "$HOME/existing") == settings.json ]]
+[[ "$result" == *'"signed_in":true'* ]]
+"$cli" login claude 8020-demo </dev/null
+sed -i '' 's/"fetched_at":[0-9]*/"fetched_at":1000/' "$HOME/usage.json"
+[[ $("$cli" data) != *'"left":88'* ]]
+rm -r "$HOME/Library/Application Support/Cronos/Profiles/claude/8020-demo"
+echo 'PASS: link an existing profile without changing it'
 printf 'claude\nwork\ny\n\n' | "$cli" setup
 test -f "$HOME/login-ok"
 if "$cli" add claude work || "$cli" add claude ../escape; then exit 1; fi
